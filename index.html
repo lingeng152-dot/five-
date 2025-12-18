@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>五子棋在线对战版</title>
+    <style>
+        :root { --main-bg: #f0f2f5; --panel: #8b5a2b; --wood: #e3b06c; }
+        body { 
+            margin: 0; padding: 0; display: flex; flex-direction: column; align-items: center; 
+            background: var(--main-bg); font-family: -apple-system, sans-serif; touch-action: manipulation;
+        }
+        .header { margin: 20px 0; text-align: center; }
+        .status { font-size: 1.2rem; font-weight: bold; color: #333; margin-bottom: 5px; }
+        
+        /* 棋盘响应式容器 */
+        .board-container {
+            width: 95vw; height: 95vw; max-width: 500px; max-height: 500px;
+            background: var(--panel); padding: 10px; border-radius: 8px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+        }
+        canvas { 
+            background: var(--wood); width: 100%; height: 100%; 
+            display: block; border-radius: 4px; 
+        }
+
+        .controls { margin-top: 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 90%; max-width: 400px; }
+        button {
+            padding: 12px; border: none; border-radius: 8px; font-size: 1rem;
+            background: #444; color: white; cursor: pointer;
+        }
+        button.active { background: #ff9800; font-weight: bold; }
+        .undo-btn { background: #795548; }
+        .reset-btn { background: #333; grid-column: span 2; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <div class="status" id="status">加载中...</div>
+    <div id="mode-text" style="color: #666; font-size: 0.9rem;">模式：人机对战</div>
+</div>
+
+<div class="board-container">
+    <canvas id="board"></canvas>
+</div>
+
+<div class="controls">
+    <button id="pveBtn" class="active" onclick="setMode('pve')">人机对战</button>
+    <button id="pvpBtn" onclick="setMode('pvp')">双人对战</button>
+    <button class="undo-btn" onclick="undo()">后悔药 (悔棋)</button>
+    <button class="undo-btn" onclick="location.reload()">刷新重连</button>
+    <button class="reset-btn" onclick="resetGame()">清空棋盘 重新开始</button>
+</div>
+
+<script>
+    const canvas = document.getElementById('board');
+    const ctx = canvas.getContext('2d');
+    const statusTxt = document.getElementById('status');
+    const size = 15;
+    let step, margin, board = [], history = [], isBlack = true, gameOver = false, mode = 'pve';
+
+    // 自动适配屏幕分辨率
+    function resize() {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = rect.width * dpr;
+        canvas.height = rect.height * dpr;
+        ctx.scale(dpr, dpr);
+        step = rect.width / size;
+        margin = step / 2;
+        render();
+    }
+
+    function init() {
+        board = Array.from({ length: size }, () => new Array(size).fill(0));
+        history = []; gameOver = false; isBlack = true;
+        statusTxt.innerText = "黑棋回合";
+        resize();
+    }
+
+    function render() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = '#5d4037';
+        for (let i = 0; i < size; i++) {
+            ctx.beginPath();
+            ctx.moveTo(margin + i*step, margin); ctx.lineTo(margin + i*step, margin + (size-1)*step);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(margin, margin + i*step); ctx.lineTo(margin + (size-1)*step, margin + i*step);
+            ctx.stroke();
+        }
+        // 画星位
+        [3, 7, 11].forEach(x => [3, 7, 11].forEach(y => {
+            ctx.beginPath(); ctx.arc(margin + x*step, margin + y*step, 3, 0, 7);
+            ctx.fillStyle = '#5d4037'; ctx.fill();
+        }));
+
+        history.forEach((h, index) => {
+            drawStone(h.x, h.y, h.color, index === history.length - 1);
+        });
+    }
+
+    function drawStone(x, y, color, isLast) {
+        const cx = margin + x * step, cy = margin + y * step;
+        ctx.save();
+        ctx.shadowBlur = 4; ctx.shadowColor = 'rgba(0,0,0,0.3)';
+        const grad = ctx.createRadialGradient(cx-2, cy-2, 1, cx, cy, step/2.5);
+        if (color === 1) { grad.addColorStop(0, '#555'); grad.addColorStop(1, '#000'); }
+        else { grad.addColorStop(0, '#fff'); grad.addColorStop(1, '#d1d1d1'); }
+        ctx.beginPath(); ctx.arc(cx, cy, step/2.5, 0, Math.PI*2);
+        ctx.fillStyle = grad; ctx.fill();
+        if (isLast) {
+            ctx.fillStyle = '#ff5722'; ctx.beginPath();
+            ctx.arc(cx, cy, 4, 0, 7); ctx.fill();
+        }
+        ctx.restore();
+    }
+
+    function setMode(m) {
+        mode = m;
+        document.getElementById('pveBtn').className = m === 'pve' ? 'active' : '';
+        document.getElementById('pvpBtn').className = m === 'pvp' ? 'active' : '';
+        document.getElementById('mode-text').innerText = m === 'pve' ? '模式：人机对战' : '模式：面对面对战';
+        resetGame();
+    }
+
+    canvas.onclick = (e) => {
+        if (gameOver || (mode === 'pve' && !isBlack)) return;
+        const rect = canvas.getBoundingClientRect();
+        const x = Math.round((e.clientX - rect.left - margin) / step);
+        const y = Math.round((e.clientY - rect.top - margin) / step);
+        if (x >= 0 && x < size && y >= 0 && y < size && board[x][y] === 0) {
+            executeMove(x, y);
+        }
+    };
+
+    function executeMove(x, y) {
+        const color = isBlack ? 1 : 2;
+        board[x][y] = color;
+        history.push({x, y, color});
+        render();
+        if (checkWin(x, y, color)) {
+            statusTxt.innerText = (color === 1 ? "黑棋" : "白棋") + " 胜利！";
+            gameOver = true; return;
+        }
+        isBlack = !isBlack;
+        statusTxt.innerText = isBlack ? "黑棋回合" : "白棋回合";
+        if (mode === 'pve' && !isBlack) setTimeout(aiMove, 500);
+    }
+
+    function aiMove() {
+        let best = {s:-1, x:7, y:7};
+        for(let i=0; i<size; i++) for(let j=0; j<size; j++) {
+            if(board[i][j] === 0) {
+                let s = eval(i, j, 2) * 1.3 + eval(i, j, 1);
+                if(s > best.s) best = {s, x:i, y:j};
+            }
+        }
+        executeMove(best.x, best.y);
+    }
+
+    function eval(x, y, c) {
+        let score = 0;
+        [[1,0],[0,1],[1,1],[1,-1]].forEach(([dx,dy]) => {
+            let cnt = 1;
+            for(let i=1; i<5; i++) if(board[x+dx*i]?.[y+dy*i] === c) cnt++; else break;
+            for(let i=1; i<5; i++) if(board[x-dx*i]?.[y-dy*i] === c) cnt++; else break;
+            score += Math.pow(10, cnt);
+        });
+        return score;
+    }
+
+    function checkWin(x, y, c) {
+        return [[1,0],[0,1],[1,1],[1,-1]].some(([dx,dy]) => {
+            let cnt = 1;
+            for(let i=1; i<4; i++) if(board[x+dx*i]?.[y+dy*i] === c) cnt++; else break;
+            for(let i=1; i<4; i++) if(board[x-dx*i]?.[y-dy*i] === c) cnt++; else break;
+            return cnt >= 5;
+        });
+    }
+
+    function undo() {
+        if (history.length === 0 || gameOver) return;
+        const count = mode === 'pve' ? 2 : 1;
+        for(let i=0; i<count; i++) {
+            const last = history.pop();
+            if(last) board[last.x][last.y] = 0;
+        }
+        isBlack = mode === 'pve' ? true : !isBlack;
+        statusTxt.innerText = isBlack ? "黑棋回合" : "白棋回合";
+        render();
+    }
+
+    function resetGame() { init(); }
+    window.addEventListener('resize', resize);
+    init();
+</script>
+</body>
+</html>
